@@ -1,0 +1,299 @@
+:root[data-window-kind="reminder"] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-solid: #ffffff;
+  --surface-raised: #ffffff;
+  --glass: #ffffff;
+  --glass-heavy: #ffffff;
+  --text: #18212b;
+  --muted: #64748b;
+  --faint: #94a3b8;
+  --line: rgba(34, 53, 73, 0.13);
+  --line-bright: rgba(255, 255, 255, 0.95);
+  color: var(--text);
+  background: #ffffff;
+}
+
+:root[data-window-kind="reminder"] body,
+:root[data-window-kind="reminder"] #root,
+:root[data-window-kind="reminder"] .reminder-window,
+:root[data-window-kind="reminder"] .reminder-card,
+:root[data-window-kind="reminder"] .point-reminder-card {
+  color: #18212b;
+  background: #ffffff;
+}
+
+:root[data-window-kind="reminder"] .reminder-card,
+:root[data-window-kind="reminder"] .point-reminder-card {
+  border-color: rgba(28, 75, 105, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(28, 75, 105, 0.05);
+}
+
+:root[data-window-kind="reminder"] .reminder-card::before,
+:root[data-window-kind="reminder"] .point-reminder-card::before {
+  display: none;
+}
+
+:root[data-window-kind="reminder"] .slide-complete {
+  background: rgba(41, 151, 229, 0.07);
+}
+
+:root[data-window-kind="reminder"] .reminder-kicker,
+:root[data-window-kind="reminder"] .reminder-time,
+:root[data-window-kind="reminder"] .reminder-content p,
+:root[data-window-kind="reminder"] .point-reminder-copy p,
+:root[data-window-kind="reminder"] .slide-complete-label,
+:root[data-window-kind="reminder"] .point-snooze-trigger,
+:root[data-window-kind="reminder"] .point-snooze-back {
+  color: #64748b;
+}
+
+:root[data-window-kind="reminder"] .reminder-content h1,
+:root[data-window-kind="reminder"] .point-reminder-copy h1 {
+  color: #18212b;
+}
+
+.point-notes-field {
+  display: block;
+  margin: 12px 0 4px;
+  padding: 11px 12px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 12%, var(--line));
+  border-radius: 14px;
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface-raised) 84%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, white 58%, transparent);
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    background-color 160ms ease;
+}
+
+.point-notes-field:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--line));
+  background: color-mix(in srgb, var(--surface-raised) 94%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, white 68%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--accent) 13%, transparent);
+}
+
+.point-notes-heading,
+.point-notes-heading > span {
+  display: flex;
+  align-items: center;
+}
+
+.point-notes-heading {
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.point-notes-heading > span {
+  gap: 7px;
+  color: var(--text);
+}
+
+.point-notes-heading svg {
+  color: var(--accent);
+}
+
+.point-notes-heading strong {
+  font-size: 12px;
+  font-weight: 680;
+}
+
+.point-notes-heading small {
+  color: var(--muted);
+  font-size: var(--font-caption);
+  font-weight: 600;
+}
+
+.point-notes-field textarea {
+  width: 100%;
+  min-height: 62px;
+  margin-top: 8px;
+  padding: 9px 10px;
+  resize: vertical;
+  border: 1px solid color-mix(in srgb, var(--accent) 8%, var(--line));
+  border-radius: 10px;
+  outline: 0;
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface-solid) 84%, transparent);
+  font-size: var(--font-body);
+  line-height: 1.5;
+}
+
+.point-notes-field textarea::placeholder {
+  color: var(--faint);
+}
+
+.reminder-mode-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin: 13px 0 3px;
+  padding: 4px;
+  border: 1px solid color-mix(in srgb, var(--accent) 12%, var(--line));
+  border-radius: 17px;
+  background: color-mix(in srgb, var(--surface-raised) 78%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, white 55%, transparent);
+}
+
+.reminder-mode-picker > button {
+  --mx: 50%;
+  --my: 50%;
+  position: relative;
+  min-width: 0;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow: hidden;
+  padding: 7px 11px;
+  border: 1px solid transparent;
+  border-radius: 13px;
+  color: var(--muted);
+  background: transparent;
+  text-align: left;
+  transition:
+    transform 100ms ease-out,
+    color 160ms ease,
+    border-color 160ms ease,
+    background-color 160ms ease,
+    box-shadow 180ms ease;
+}
+
+.reminder-mode-picker > button:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface-raised));
+}
+
+.reminder-mode-picker > button:active {
+  transform: scale(0.97);
+}
+
+.reminder-mode-picker > button:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  outline-offset: 2px;
+}
+
+.reminder-mode-picker > button.selected {
+  color: #ffffff;
+  border-color: color-mix(in srgb, white 22%, transparent);
+  background: linear-gradient(135deg, #1fbba7 0%, #258fdc 70%, #756ee8 132%);
+  box-shadow:
+    0 8px 20px rgba(35, 139, 191, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.reminder-mode-picker > button.selected::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    circle at var(--mx) var(--my),
+    rgba(255, 255, 255, 0.24),
+    transparent 42%
+  );
+  opacity: 0.8;
+  transition: opacity 150ms ease;
+}
+
+.reminder-mode-picker > button > span {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.reminder-mode-picker > button .reminder-mode-icon {
+  width: 29px;
+  height: 29px;
+  flex: 0 0 29px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface-solid));
+}
+
+.reminder-mode-picker > button.selected .reminder-mode-icon {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.17);
+}
+
+.reminder-mode-picker strong {
+  overflow: hidden;
+  font-size: var(--font-control);
+  font-weight: 720;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reminder-mode-picker small {
+  overflow: hidden;
+  color: inherit;
+  font-size: var(--font-caption);
+  font-weight: 560;
+  line-height: 1.3;
+  opacity: 0.82;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reduce-transparency .point-notes-field,
+.reduce-transparency .point-notes-field textarea,
+.reduce-transparency .reminder-mode-picker {
+  background: var(--surface-solid);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .point-notes-field,
+  .point-notes-field textarea,
+  .reminder-mode-picker {
+    background: var(--surface-solid);
+  }
+}
+
+.reduce-motion .point-notes-field,
+.reduce-motion .reminder-mode-picker > button {
+  transition: none;
+}
+
+.reduce-motion .reminder-mode-picker > button.selected::after {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .point-notes-field,
+  .reminder-mode-picker > button {
+    transition: none;
+  }
+
+  .reminder-mode-picker > button.selected::after {
+    display: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .point-notes-field,
+  .point-notes-field textarea,
+  .reminder-mode-picker {
+    border-color: currentColor;
+    background: var(--surface-solid);
+  }
+
+  .reminder-mode-picker > button.selected {
+    outline: 2px solid currentColor;
+  }
+}
+
+@media (max-width: 560px) {
+  .reminder-mode-picker {
+    grid-template-columns: 1fr;
+  }
+}

@@ -1,6 +1,6 @@
 [package]
 name = "doumi"
-version = "0.1.0"
+version = "0.2.0"
 description = "A calm, lightweight desktop calendar and reminder"
 authors = ["Doumi Contributors"]
 edition = "2021"

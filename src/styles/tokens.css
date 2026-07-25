@@ -1,0 +1,28 @@
+:root {
+  --font-caption: 11px;
+  --font-control: 12px;
+  --font-body: 13px;
+  --font-section: 14px;
+  --fluid-teal: rgba(41, 205, 177, 0.42);
+  --fluid-blue: rgba(65, 150, 255, 0.38);
+  --fluid-mint: rgba(121, 231, 206, 0.3);
+  --fluid-violet: rgba(135, 112, 235, 0.18);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+:root[data-theme="dark"] {
+  --fluid-teal: rgba(26, 164, 147, 0.27);
+  --fluid-blue: rgba(54, 119, 225, 0.25);
+  --fluid-mint: rgba(85, 195, 174, 0.18);
+  --fluid-violet: rgba(123, 100, 218, 0.16);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] {
+    --fluid-teal: rgba(26, 164, 147, 0.27);
+    --fluid-blue: rgba(54, 119, 225, 0.25);
+    --fluid-mint: rgba(85, 195, 174, 0.18);
+    --fluid-violet: rgba(123, 100, 218, 0.16);
+  }
+}

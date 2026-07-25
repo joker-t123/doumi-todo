@@ -8,6 +8,7 @@ src-tauri/target/
 coverage/
 .playwright-cli/
 output/
+tmp/
 *.tsbuildinfo
 *.sqlite3
 *.sqlite3-*

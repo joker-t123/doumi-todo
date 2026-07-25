@@ -13,6 +13,8 @@ pub struct ScheduledItem {
     pub source: String,
     pub cycle_id: Option<String>,
     pub block_id: Option<String>,
+    pub series_id: Option<String>,
+    pub original_start_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -48,6 +50,7 @@ pub struct RoutineTemplate {
     pub weekdays: Vec<u32>,
     pub anchor_mode: String,
     pub fixed_start: Option<String>,
+    pub end_date: Option<String>,
     pub enabled: bool,
     pub blocks: Vec<RoutineBlock>,
     pub created_at: i64,
@@ -107,6 +110,7 @@ pub struct SaveRoutineTemplateInput {
     pub weekdays: Vec<u32>,
     pub anchor_mode: String,
     pub fixed_start: Option<String>,
+    pub end_date: Option<String>,
     pub enabled: bool,
     pub blocks: Vec<SaveRoutineBlockInput>,
 }
@@ -123,12 +127,13 @@ pub struct ActivityRecord {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct AppSettings {
     pub theme: String,
     pub reduce_transparency: bool,
     pub reduce_motion: bool,
     pub sound_enabled: bool,
+    pub point_reminder_timeout_seconds: u64,
     pub autostart_enabled: bool,
     pub reminders_paused: bool,
 }
@@ -140,6 +145,7 @@ impl Default for AppSettings {
             reduce_transparency: false,
             reduce_motion: false,
             sound_enabled: true,
+            point_reminder_timeout_seconds: 60,
             autostart_enabled: true,
             reminders_paused: false,
         }

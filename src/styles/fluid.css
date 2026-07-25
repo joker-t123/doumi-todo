@@ -1,0 +1,233 @@
+.app-shell {
+  isolation: isolate;
+  background:
+    radial-gradient(circle at 48% 112%, var(--fluid-violet), transparent 38%),
+    linear-gradient(145deg, rgba(239, 252, 249, 0.92), rgba(235, 246, 255, 0.9));
+}
+
+.app-shell::before,
+.app-shell::after,
+.app-body::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  border-radius: 50%;
+  filter: none;
+  will-change: transform, opacity;
+}
+
+.app-shell::before {
+  width: 48%;
+  top: -24%;
+  left: -7%;
+  right: auto;
+  background: radial-gradient(circle, var(--fluid-teal), transparent 68%);
+  opacity: 0.72;
+  animation: fluid-orbit-a 28s ease-in-out infinite alternate;
+}
+
+.app-shell::after {
+  width: 52%;
+  right: -13%;
+  bottom: -32%;
+  left: auto;
+  background: radial-gradient(circle, var(--fluid-blue), transparent 69%);
+  opacity: 0.68;
+  animation: fluid-orbit-b 34s ease-in-out infinite alternate;
+}
+
+.app-body {
+  position: relative;
+  isolation: isolate;
+}
+
+.app-body::before {
+  z-index: -1;
+  width: 44%;
+  aspect-ratio: 1;
+  top: 15%;
+  left: 33%;
+  background: radial-gradient(circle, var(--fluid-mint), transparent 70%);
+  opacity: 0.55;
+  animation: fluid-orbit-c 31s ease-in-out infinite alternate;
+}
+
+.sidebar,
+.calendar-panel,
+.today-overview,
+.main-workspace,
+.calendar-toolbar,
+.day-cell {
+  transition: background-color 220ms ease;
+}
+
+.sidebar {
+  background: rgba(239, 249, 248, 0.58);
+}
+
+.main-workspace {
+  background: rgba(247, 251, 253, 0.38);
+}
+
+.calendar-panel {
+  background: rgba(255, 255, 255, 0.56);
+}
+
+.calendar-toolbar {
+  background: rgba(255, 255, 255, 0.4);
+}
+
+.day-cell {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.day-cell:hover {
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.today-overview {
+  background: rgba(238, 248, 250, 0.54);
+}
+
+:root[data-theme="dark"] .app-shell {
+  background:
+    radial-gradient(circle at 48% 112%, var(--fluid-violet), transparent 38%),
+    linear-gradient(145deg, rgba(16, 25, 30, 0.98), rgba(17, 25, 39, 0.97));
+}
+
+:root[data-theme="dark"] .sidebar,
+:root[data-theme="dark"] .today-overview {
+  background: rgba(24, 37, 42, 0.68);
+}
+
+:root[data-theme="dark"] .main-workspace,
+:root[data-theme="dark"] .calendar-panel,
+:root[data-theme="dark"] .calendar-toolbar,
+:root[data-theme="dark"] .day-cell {
+  background: rgba(25, 32, 43, 0.64);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] .app-shell {
+    background:
+      radial-gradient(circle at 48% 112%, var(--fluid-violet), transparent 38%),
+      linear-gradient(145deg, rgba(16, 25, 30, 0.98), rgba(17, 25, 39, 0.97));
+  }
+
+  :root[data-theme="system"] .sidebar,
+  :root[data-theme="system"] .today-overview {
+    background: rgba(24, 37, 42, 0.68);
+  }
+
+  :root[data-theme="system"] .main-workspace,
+  :root[data-theme="system"] .calendar-panel,
+  :root[data-theme="system"] .calendar-toolbar,
+  :root[data-theme="system"] .day-cell {
+    background: rgba(25, 32, 43, 0.64);
+  }
+}
+
+:root[data-window-visibility="hidden"] .app-shell::before,
+:root[data-window-visibility="hidden"] .app-shell::after,
+:root[data-window-visibility="hidden"] .app-body::before {
+  animation-play-state: paused;
+}
+
+@keyframes fluid-orbit-a {
+  from {
+    transform: translate3d(-3%, 1%, 0) scale(0.95);
+    opacity: 0.54;
+  }
+  to {
+    transform: translate3d(9%, 8%, 0) scale(1.07);
+    opacity: 0.78;
+  }
+}
+
+@keyframes fluid-orbit-b {
+  from {
+    transform: translate3d(3%, 4%, 0) scale(0.96);
+    opacity: 0.5;
+  }
+  to {
+    transform: translate3d(-9%, -7%, 0) scale(1.08);
+    opacity: 0.74;
+  }
+}
+
+@keyframes fluid-orbit-c {
+  from {
+    transform: translate3d(-5%, 4%, 0) scale(0.92);
+    opacity: 0.38;
+  }
+  to {
+    transform: translate3d(8%, -9%, 0) scale(1.1);
+    opacity: 0.62;
+  }
+}
+
+.reduce-transparency .app-shell::before,
+.reduce-transparency .app-shell::after,
+.reduce-transparency .app-body::before {
+  display: none;
+}
+
+.reduce-transparency .app-shell,
+.reduce-transparency .sidebar,
+.reduce-transparency .main-workspace,
+.reduce-transparency .calendar-panel,
+.reduce-transparency .calendar-toolbar,
+.reduce-transparency .day-cell,
+.reduce-transparency .today-overview {
+  background: var(--surface-solid);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .app-shell::before,
+  .app-shell::after,
+  .app-body::before {
+    display: none;
+  }
+
+  .app-shell,
+  .sidebar,
+  .main-workspace,
+  .calendar-panel,
+  .calendar-toolbar,
+  .day-cell,
+  .today-overview {
+    background: var(--surface-solid);
+  }
+}
+
+.reduce-motion .app-shell::before,
+.reduce-motion .app-shell::after,
+.reduce-motion .app-body::before {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell::before,
+  .app-shell::after,
+  .app-body::before {
+    animation: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .app-shell::before,
+  .app-shell::after,
+  .app-body::before {
+    display: none;
+  }
+
+  .app-shell,
+  .sidebar,
+  .main-workspace,
+  .calendar-panel,
+  .calendar-toolbar,
+  .day-cell,
+  .today-overview {
+    background: var(--surface-solid);
+  }
+}

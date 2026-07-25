@@ -1,8 +1,26 @@
-import { Clock3, FileText, Trash2, X } from "lucide-react";
+import { Clock3, FileText, Repeat2, Trash2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import type { RoutineUpdateScope, SaveItemInput, ScheduledItem } from "../types";
-import { dateKey, defaultEventTimes, fromDateAndTime, timeKey } from "../lib/date";
+import type {
+  RepeatPreset,
+  RoutineUpdateScope,
+  SaveItemInput,
+  SaveScheduleOccurrenceInput,
+  SaveScheduleSeriesInput,
+  ScheduleSeries,
+  ScheduleSeriesUpdateScope,
+  ScheduledItem,
+} from "../types";
+import { dateKey, defaultEventTimes, formatFullDate, fromDateAndTime, timeKey } from "../lib/date";
+import {
+  previewScheduleOccurrences,
+  repeatPresetToRule,
+  ruleToRepeatPreset,
+  validateScheduleSeries,
+} from "../lib/scheduleRecurrence";
+import { RepeatRulePicker } from "./RepeatRulePicker";
 import { RoutineScopeDialog } from "./RoutineScopeDialog";
+import { ScheduleSeriesScopeDialog } from "./ScheduleSeriesScopeDialog";
+import { useGradientPointer } from "../hooks/useGradientPointer";
 
 const COLORS = ["#ff5b57", "#ff9f0a", "#ffd60a", "#34b27b", "#208bee", "#7c6cf2", "#d36ee8"];
 
@@ -10,9 +28,19 @@ interface EventEditorProps {
   open: boolean;
   date: Date;
   item?: ScheduledItem | null;
+  series?: ScheduleSeries | null;
+  originalStartAt?: number | null;
   onClose: () => void;
-  onSave: (input: SaveItemInput) => Promise<void>;
-  onDelete: (id: string, scope?: RoutineUpdateScope) => Promise<void>;
+  onSaveItem: (input: SaveItemInput) => Promise<void>;
+  onSaveSeries: (input: SaveScheduleSeriesInput) => Promise<void>;
+  onSaveSeriesOccurrence: (input: SaveScheduleOccurrenceInput) => Promise<void>;
+  onDeleteItem: (id: string, scope?: RoutineUpdateScope) => Promise<void>;
+  onDeleteSeriesOccurrence: (
+    seriesId: string,
+    originalStartAt: number,
+    scope: ScheduleSeriesUpdateScope,
+    itemId?: string,
+  ) => Promise<void>;
 }
 
 interface FormState {
@@ -23,9 +51,35 @@ interface FormState {
   end: string;
   notes: string;
   color: string;
+  repeat: RepeatPreset;
+  weekdays: number[];
+  repeatEndDate: string;
 }
 
-function makeForm(date: Date, item?: ScheduledItem | null): FormState {
+/** 将实际日程或系列投影恢复为统一表单状态。 */
+function makeForm(
+  date: Date,
+  item?: ScheduledItem | null,
+  series?: ScheduleSeries | null,
+  originalStartAt?: number | null,
+): FormState {
+  if (series) {
+    const startAt = item?.startAt ?? originalStartAt ?? series.firstStartAt;
+    const endAt = item?.endAt ?? startAt + series.durationMinutes * 60_000;
+    const repeat = ruleToRepeatPreset(series.repeat);
+    return {
+      title: item?.title ?? series.title,
+      date: dateKey(startAt),
+      endDate: dateKey(endAt),
+      start: timeKey(startAt),
+      end: timeKey(endAt),
+      notes: item?.notes ?? series.notes,
+      color: item?.color ?? series.color,
+      repeat: repeat.preset,
+      weekdays: repeat.weekdays,
+      repeatEndDate: series.endDate ?? "",
+    };
+  }
   if (item) {
     return {
       title: item.title,
@@ -35,6 +89,9 @@ function makeForm(date: Date, item?: ScheduledItem | null): FormState {
       end: timeKey(item.endAt),
       notes: item.notes,
       color: item.color,
+      repeat: "once",
+      weekdays: [],
+      repeatEndDate: "",
     };
   }
   const times = defaultEventTimes(date);
@@ -46,22 +103,41 @@ function makeForm(date: Date, item?: ScheduledItem | null): FormState {
     end: timeKey(times.endAt),
     notes: "",
     color: COLORS[4],
+    repeat: "once",
+    weekdays: [],
+    repeatEndDate: "",
   };
 }
 
-export function EventEditor({ open, date, item, onClose, onSave, onDelete }: EventEditorProps) {
-  const [form, setForm] = useState(() => makeForm(date, item));
+/** 编辑一次性日程或重复日程系列，并在系列操作前询问作用范围。 */
+export function EventEditor({
+  open,
+  date,
+  item,
+  series,
+  originalStartAt,
+  onClose,
+  onSaveItem,
+  onSaveSeries,
+  onSaveSeriesOccurrence,
+  onDeleteItem,
+  onDeleteSeriesOccurrence,
+}: EventEditorProps) {
+  const gradientPointer = useGradientPointer<HTMLButtonElement>();
+  const [form, setForm] = useState(() => makeForm(date, item, series, originalStartAt));
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [pendingAction, setPendingAction] = useState<"save" | "delete" | null>(null);
+  const [pendingAction, setPendingAction] = useState<
+    "routine-save" | "routine-delete" | "series-save" | "series-delete" | null
+  >(null);
 
   useEffect(() => {
     if (open) {
-      setForm(makeForm(date, item));
+      setForm(makeForm(date, item, series, originalStartAt));
       setError("");
       setPendingAction(null);
     }
-  }, [date, item, open]);
+  }, [date, item, open, originalStartAt, series]);
 
   useEffect(() => {
     if (!open) return;
@@ -81,22 +157,86 @@ export function EventEditor({ open, date, item, onClose, onSave, onDelete }: Eve
     }),
     [form.date, form.end, form.endDate, form.start],
   );
+  const repeatRule = useMemo(
+    () => (form.repeat === "once" ? null : repeatPresetToRule(form.repeat, form.weekdays)),
+    [form.repeat, form.weekdays],
+  );
+  const preview = useMemo(
+    () =>
+      repeatRule
+        ? previewScheduleOccurrences(
+            {
+              ...range,
+              repeat: repeatRule,
+              endDate: form.repeatEndDate || null,
+            },
+            Math.max(Date.now(), range.startAt) - 1,
+            3,
+          )
+        : [],
+    [form.repeatEndDate, range, repeatRule],
+  );
 
-  const save = async (scope?: RoutineUpdateScope) => {
-    if (!form.title.trim()) return setError("请输入待办标题");
-    if (range.endAt <= range.startAt) return setError("结束时间需要晚于开始时间");
+  /** 在提交前统一检查标题、时间与重复规则。 */
+  const validate = () => {
+    if (!form.title.trim()) return "请输入待办标题";
+    if (range.endAt <= range.startAt) return "结束时间需要晚于开始时间";
+    if (repeatRule) {
+      return validateScheduleSeries({
+        ...range,
+        repeat: repeatRule,
+        endDate: form.repeatEndDate || null,
+      });
+    }
+    return null;
+  };
+
+  /** 保存一次性日程、创建系列或按范围修改系列 occurrence。 */
+  const save = async (scope?: RoutineUpdateScope | ScheduleSeriesUpdateScope) => {
+    const validation = validate();
+    if (validation) return setError(validation);
     setSaving(true);
     setError("");
     try {
-      await onSave({
-        id: item?.id,
-        title: form.title.trim(),
-        startAt: range.startAt,
-        endAt: range.endAt,
-        notes: form.notes.trim(),
-        color: form.color,
-        routineUpdateScope: scope,
-      });
+      if (series && originalStartAt != null) {
+        if (!scope || scope === "cycleOnly" || scope === "cycleAndTemplate") {
+          throw new Error("请选择重复日程的修改范围");
+        }
+        await onSaveSeriesOccurrence({
+          itemId: item?.id,
+          seriesId: series.id,
+          originalStartAt,
+          title: form.title.trim(),
+          ...range,
+          notes: form.notes.trim(),
+          color: form.color,
+          repeat: repeatRule ?? series.repeat,
+          endDate: form.repeatEndDate || null,
+          scope,
+        });
+      } else if (repeatRule) {
+        await onSaveSeries({
+          id: series?.id,
+          sourceItemId: item?.id,
+          title: form.title.trim(),
+          ...range,
+          notes: form.notes.trim(),
+          color: form.color,
+          repeat: repeatRule,
+          endDate: form.repeatEndDate || null,
+          enabled: true,
+        });
+      } else {
+        await onSaveItem({
+          id: item?.id,
+          title: form.title.trim(),
+          ...range,
+          notes: form.notes.trim(),
+          color: form.color,
+          routineUpdateScope:
+            scope === "cycleOnly" || scope === "cycleAndTemplate" ? scope : undefined,
+        });
+      }
       setPendingAction(null);
       onClose();
     } catch (reason) {
@@ -107,12 +247,23 @@ export function EventEditor({ open, date, item, onClose, onSave, onDelete }: Eve
     }
   };
 
-  const remove = async (scope?: RoutineUpdateScope) => {
-    if (!item) return;
+  /** 删除普通日程或按范围删除系列 occurrence。 */
+  const remove = async (scope?: RoutineUpdateScope | ScheduleSeriesUpdateScope) => {
+    if (!item && !series) return;
     setSaving(true);
     setError("");
     try {
-      await onDelete(item.id, scope);
+      if (series && originalStartAt != null) {
+        if (!scope || scope === "cycleOnly" || scope === "cycleAndTemplate") {
+          throw new Error("请选择重复日程的删除范围");
+        }
+        await onDeleteSeriesOccurrence(series.id, originalStartAt, scope, item?.id);
+      } else if (item) {
+        await onDeleteItem(
+          item.id,
+          scope === "cycleOnly" || scope === "cycleAndTemplate" ? scope : undefined,
+        );
+      }
       setPendingAction(null);
       onClose();
     } catch (reason) {
@@ -134,15 +285,15 @@ export function EventEditor({ open, date, item, onClose, onSave, onDelete }: Eve
       }
     >
       <section
-        className="event-editor liquid-glass"
+        className="event-editor schedule-editor liquid-glass"
         role="dialog"
         aria-modal="true"
-        aria-label={item ? "编辑待办" : "新建待办"}
+        aria-label={item || series ? "编辑待办" : "新建待办"}
       >
         <header>
           <div>
-            <span className="eyebrow">{item ? "编辑日程" : "新的日程"}</span>
-            <h2>{item ? "调整这段时间" : "为未来留出时间"}</h2>
+            <span className="eyebrow">{item || series ? "编辑日程" : "新的日程"}</span>
+            <h2>{item || series ? "调整这段时间" : "为未来留出时间"}</h2>
           </div>
           <button className="round-icon" aria-label="关闭" disabled={saving} onClick={onClose}>
             <X size={17} />
@@ -202,6 +353,29 @@ export function EventEditor({ open, date, item, onClose, onSave, onDelete }: Eve
               </label>
             </div>
           </div>
+
+          {item?.source === "routine" ? null : (
+            <>
+              <RepeatRulePicker
+                value={form.repeat}
+                weekdays={form.weekdays}
+                allowOnce={!series}
+                onChange={(repeat, weekdays) => setForm({ ...form, repeat, weekdays })}
+              />
+              {form.repeat !== "once" ? (
+                <label className="recurrence-end">
+                  <span>重复结束日期（可选）</span>
+                  <input
+                    type="date"
+                    min={form.date}
+                    value={form.repeatEndDate}
+                    onChange={(event) => setForm({ ...form, repeatEndDate: event.target.value })}
+                  />
+                </label>
+              ) : null}
+            </>
+          )}
+
           <div className="editor-row notes-row">
             <FileText size={17} />
             <label>
@@ -218,6 +392,7 @@ export function EventEditor({ open, date, item, onClose, onSave, onDelete }: Eve
             {COLORS.map((color) => (
               <button
                 key={color}
+                type="button"
                 className={form.color === color ? "selected" : ""}
                 style={{ backgroundColor: color }}
                 aria-label={`选择颜色 ${color}`}
@@ -225,17 +400,37 @@ export function EventEditor({ open, date, item, onClose, onSave, onDelete }: Eve
               />
             ))}
           </div>
-          {error ? <p className="form-error">{error}</p> : null}
+          {preview.length ? (
+            <div className="occurrence-preview">
+              <div>
+                <Repeat2 size={16} />
+                <strong>未来 3 次</strong>
+              </div>
+              <ul>
+                {preview.map((timestamp) => (
+                  <li key={timestamp}>
+                    {formatFullDate(timestamp)} · {timeKey(timestamp)}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {error ? (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          ) : null}
         </div>
 
         <footer>
-          {item ? (
+          {item || series ? (
             <button
               className="danger-ghost"
               disabled={saving}
-              onClick={async () => {
-                if (item.source === "routine") setPendingAction("delete");
-                else await remove();
+              onClick={() => {
+                if (series) setPendingAction("series-delete");
+                else if (item?.source === "routine") setPendingAction("routine-delete");
+                else void remove();
               }}
             >
               <Trash2 size={15} />
@@ -249,10 +444,12 @@ export function EventEditor({ open, date, item, onClose, onSave, onDelete }: Eve
               取消
             </button>
             <button
-              className="primary-button"
+              className="primary-button gradient-button"
               disabled={saving}
+              {...gradientPointer}
               onClick={() => {
-                if (item?.source === "routine") setPendingAction("save");
+                if (series) setPendingAction("series-save");
+                else if (item?.source === "routine") setPendingAction("routine-save");
                 else void save();
               }}
             >
@@ -261,11 +458,22 @@ export function EventEditor({ open, date, item, onClose, onSave, onDelete }: Eve
           </div>
         </footer>
       </section>
-      {pendingAction ? (
+
+      {pendingAction?.startsWith("routine") ? (
         <RoutineScopeDialog
-          action={pendingAction === "save" ? "修改" : "删除"}
+          action={pendingAction === "routine-save" ? "修改" : "删除"}
           working={saving}
-          onChoose={(scope) => void (pendingAction === "save" ? save(scope) : remove(scope))}
+          onChoose={(scope) =>
+            void (pendingAction === "routine-save" ? save(scope) : remove(scope))
+          }
+          onCancel={() => setPendingAction(null)}
+        />
+      ) : null}
+      {pendingAction?.startsWith("series") ? (
+        <ScheduleSeriesScopeDialog
+          action={pendingAction === "series-save" ? "修改" : "删除"}
+          working={saving}
+          onChoose={(scope) => void (pendingAction === "series-save" ? save(scope) : remove(scope))}
           onCancel={() => setPendingAction(null)}
         />
       ) : null}

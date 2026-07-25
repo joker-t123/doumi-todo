@@ -3,19 +3,32 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ActivityRecord,
   AppSettings,
+  CalendarEntry,
   PaginatedItems,
+  PointReminderDefinition,
+  PointReminderOccurrence,
+  PointReminderPayload,
+  PointReminderResponseInput,
   ReminderPayload,
   ReminderResponseInput,
   RoutineCycle,
   RoutineStartResult,
   RoutineTemplate,
   RoutineUpdateScope,
+  SaveScheduleOccurrenceInput,
+  SaveScheduleSeriesInput,
+  SavePointReminderInput,
   SaveItemInput,
   SaveRoutineTemplateInput,
   ScheduledItem,
+  ScheduleSeries,
+  ScheduleSeriesUpdateScope,
+  SkipCalendarEntryInput,
   SidebarStats,
 } from "../types";
-import { dateKey, fromDateAndTime, timeKey } from "./date";
+import { addDays, dateKey, fromDateAndTime, startOfDay, timeKey } from "./date";
+import { nextPointOccurrence } from "./pointReminderSchedule";
+import { scheduleOccurrencesForRange } from "./scheduleRecurrence";
 
 const STORAGE_KEY = "doumi-browser-state-v1";
 const LEGACY_STORAGE_KEY = "tahoe-todo-browser-state-v1";
@@ -26,6 +39,21 @@ interface BrowserState {
   cycles: RoutineCycle[];
   activities: ActivityRecord[];
   settings: AppSettings;
+  pointReminders: PointReminderDefinition[];
+  pointOccurrences: PointReminderOccurrence[];
+  scheduleSeries: ScheduleSeries[];
+  scheduleExclusions: Array<{ seriesId: string; originalStartAt: number }>;
+  routineOccurrenceStates: Array<{
+    templateId: string;
+    serviceDate: string;
+    occurrenceKey: string;
+    status: "skipped";
+    title: string;
+    startAt: number;
+    endAt: number;
+    notes: string;
+    color: string;
+  }>;
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -33,6 +61,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   reduceTransparency: false,
   reduceMotion: false,
   soundEnabled: true,
+  pointReminderTimeoutSeconds: 60,
   autostartEnabled: true,
   remindersPaused: false,
 };
@@ -110,6 +139,7 @@ function seedBrowserState(): BrowserState {
         weekdays: [1, 2, 3, 4, 5],
         anchorMode: "first_available",
         fixedStart: null,
+        endDate: null,
         enabled: true,
         blocks: [
           {
@@ -153,6 +183,11 @@ function seedBrowserState(): BrowserState {
       },
     ],
     settings: DEFAULT_SETTINGS,
+    pointReminders: [],
+    pointOccurrences: [],
+    scheduleSeries: [],
+    scheduleExclusions: [],
+    routineOccurrenceStates: [],
   };
 }
 
@@ -165,7 +200,16 @@ function readBrowserState(): BrowserState {
   }
   try {
     const parsed = JSON.parse(stored) as BrowserState;
-    return { ...parsed, cycles: parsed.cycles ?? [] };
+    return {
+      ...parsed,
+      cycles: parsed.cycles ?? [],
+      pointReminders: parsed.pointReminders ?? [],
+      pointOccurrences: parsed.pointOccurrences ?? [],
+      scheduleSeries: parsed.scheduleSeries ?? [],
+      scheduleExclusions: parsed.scheduleExclusions ?? [],
+      routineOccurrenceStates: parsed.routineOccurrenceStates ?? [],
+      settings: { ...DEFAULT_SETTINGS, ...parsed.settings },
+    };
   } catch {
     return seedBrowserState();
   }
@@ -179,16 +223,25 @@ function addActivity(
   state: BrowserState,
   item: ScheduledItem | undefined,
   kind: ActivityRecord["kind"],
-  detail: string,
+  titleOrDetail: string,
+  maybeDetail?: string,
 ): void {
+  const titlePrefix: Record<ActivityRecord["kind"], string> = {
+    understood: "已了解",
+    completed: "已完成",
+    overdue: "已逾期",
+    deferred: "已顺延",
+    snoozed: "稍后提醒",
+    missed: "已错过",
+    skipped: "已跳过",
+    system: "系统记录",
+  };
   state.activities.unshift({
     id: makeId("activity"),
     itemId: item?.id,
     kind,
-    title: item
-      ? `${kind === "completed" ? "已完成" : kind === "overdue" ? "已逾期" : kind === "deferred" ? "已顺延" : "已了解"} · ${item.title}`
-      : "系统记录",
-    detail,
+    title: item ? `${titlePrefix[kind]} · ${item.title}` : maybeDetail ? titleOrDetail : "系统记录",
+    detail: maybeDetail ?? titleOrDetail,
     occurredAt: Date.now(),
   });
 }
@@ -207,8 +260,165 @@ function refreshBrowserCycle(state: BrowserState, cycleId: string): void {
   }
   cycle.anchorAt = cycleItems[0].startAt;
   cycle.endAt = Math.max(...cycleItems.map((item) => item.endAt));
-  cycle.status =
-    cycle.endAt <= Date.now() ? "finished" : cycle.anchorAt > Date.now() ? "queued" : "active";
+  const allTerminal = cycleItems.every((item) =>
+    ["completed", "overdue", "skipped"].includes(item.status),
+  );
+  cycle.status = allTerminal
+    ? "finished"
+    : cycle.endAt <= Date.now()
+      ? "finished"
+      : cycle.anchorAt > Date.now()
+        ? "queued"
+        : "active";
+}
+
+/** 将已落库日程转换为前端统一月历条目。 */
+function calendarEntryFromItem(item: ScheduledItem): CalendarEntry {
+  return {
+    id: item.id,
+    itemId: item.id,
+    title: item.title,
+    startAt: item.startAt,
+    endAt: item.endAt,
+    notes: item.notes,
+    color: item.color,
+    status: item.status,
+    source: item.source,
+    isPreview: false,
+    previewKind: null,
+    seriesId: item.seriesId ?? null,
+    originalStartAt: item.originalStartAt ?? null,
+    templateId: null,
+  };
+}
+
+/** 浏览器预览模式中合并实际日程、重复系列和日常计划投影。 */
+function listBrowserCalendarEntries(
+  state: BrowserState,
+  rangeStart: number,
+  rangeEnd: number,
+): CalendarEntry[] {
+  const entries = state.items
+    .filter((item) => item.endAt > rangeStart && item.startAt < rangeEnd)
+    .map(calendarEntryFromItem);
+  const realized = new Set(
+    state.items
+      .filter((item) => item.seriesId && item.originalStartAt != null)
+      .map((item) => `${item.seriesId}-${item.originalStartAt}`),
+  );
+  const excluded = new Set(
+    state.scheduleExclusions.map((entry) => `${entry.seriesId}-${entry.originalStartAt}`),
+  );
+  for (const series of state.scheduleSeries.filter((entry) => entry.enabled && !entry.archivedAt)) {
+    const duration = series.durationMinutes * 60_000;
+    for (const originalStartAt of scheduleOccurrencesForRange(
+      {
+        startAt: series.firstStartAt,
+        endAt: series.firstStartAt + duration,
+        repeat: series.repeat,
+        endDate: series.endDate,
+      },
+      rangeStart,
+      rangeEnd,
+    )) {
+      const occurrenceKey = `${series.id}-${originalStartAt}`;
+      if (realized.has(occurrenceKey) || excluded.has(occurrenceKey)) continue;
+      entries.push({
+        id: `series-preview-${occurrenceKey}`,
+        itemId: null,
+        title: series.title,
+        startAt: originalStartAt,
+        endAt: originalStartAt + duration,
+        notes: series.notes,
+        color: series.color,
+        status: "scheduled",
+        source: "schedule_series",
+        isPreview: true,
+        previewKind: "scheduleSeries",
+        seriesId: series.id,
+        originalStartAt,
+        templateId: null,
+      });
+    }
+  }
+
+  const firstDay = startOfDay(new Date(rangeStart));
+  for (let day = firstDay; day.getTime() < rangeEnd; day = addDays(day, 1)) {
+    const serviceDate = dateKey(day);
+    for (const template of state.templates.filter(
+      (entry) =>
+        entry.enabled &&
+        entry.weekdays.includes(day.getDay()) &&
+        (!entry.endDate || serviceDate <= entry.endDate),
+    )) {
+      if (
+        state.cycles.some(
+          (cycle) => cycle.templateId === template.id && cycle.serviceDate === serviceDate,
+        )
+      ) {
+        continue;
+      }
+      if (template.anchorMode === "fixed" && template.fixedStart) {
+        let cursor = fromDateAndTime(serviceDate, template.fixedStart);
+        for (const block of template.blocks) {
+          const endAt = cursor + block.durationMinutes * 60_000;
+          const occurrenceState = state.routineOccurrenceStates.find(
+            (entry) =>
+              entry.templateId === template.id &&
+              entry.serviceDate === serviceDate &&
+              entry.occurrenceKey === block.id,
+          );
+          entries.push({
+            id: `routine-preview-${template.id}-${serviceDate}-${block.id}`,
+            itemId: null,
+            title: block.title,
+            startAt: cursor,
+            endAt,
+            notes: block.notes,
+            color: block.color,
+            status: occurrenceState?.status ?? "scheduled",
+            source: "routine_preview",
+            isPreview: true,
+            previewKind: "routineFixed",
+            seriesId: null,
+            originalStartAt: cursor,
+            templateId: template.id,
+            serviceDate,
+            routineOccurrenceKey: block.id,
+          });
+          cursor = endAt;
+        }
+      } else {
+        const occurrenceKey = "__template__";
+        const occurrenceState = state.routineOccurrenceStates.find(
+          (entry) =>
+            entry.templateId === template.id &&
+            entry.serviceDate === serviceDate &&
+            entry.occurrenceKey === occurrenceKey,
+        );
+        entries.push({
+          id: `routine-preview-${template.id}-${serviceDate}`,
+          itemId: null,
+          title: template.name,
+          startAt: day.getTime(),
+          endAt: addDays(day, 1).getTime(),
+          notes: `${template.blocks.length} 个事项`,
+          color: template.blocks[0]?.color ?? "#208bee",
+          status: occurrenceState?.status ?? "scheduled",
+          source: "routine_preview",
+          isPreview: true,
+          previewKind: "routineFloating",
+          seriesId: null,
+          originalStartAt: day.getTime(),
+          templateId: template.id,
+          serviceDate,
+          routineOccurrenceKey: occurrenceKey,
+          itemCount: template.blocks.length,
+        });
+      }
+    }
+  }
+  return entries.sort((a, b) => a.startAt - b.startAt || a.title.localeCompare(b.title, "zh-CN"));
 }
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -221,6 +431,321 @@ export const api = {
     return readBrowserState()
       .items.filter((item) => item.endAt > rangeStart && item.startAt < rangeEnd)
       .sort((a, b) => a.startAt - b.startAt);
+  },
+
+  /** 查询实际日程、重复系列与日常计划合并后的月历条目。 */
+  async listCalendarEntries(rangeStart: number, rangeEnd: number): Promise<CalendarEntry[]> {
+    if (isTauri()) return call("list_calendar_entries", { rangeStart, rangeEnd });
+    return listBrowserCalendarEntries(readBrowserState(), rangeStart, rangeEnd);
+  },
+
+  /** 查询重复日程系列，编辑预览 occurrence 时用于恢复完整规则。 */
+  async listScheduleSeries(includeArchived = false): Promise<ScheduleSeries[]> {
+    if (isTauri()) return call("list_schedule_series", { includeArchived });
+    return readBrowserState()
+      .scheduleSeries.filter((series) => includeArchived || !series.archivedAt)
+      .sort((a, b) => a.firstStartAt - b.firstStartAt);
+  },
+
+  /** 创建、更新重复日程，或把已有一次性日程原子转换为系列。 */
+  async saveScheduleSeries(input: SaveScheduleSeriesInput): Promise<ScheduleSeries> {
+    if (isTauri()) return call("save_schedule_series", { input });
+    const state = readBrowserState();
+    const now = Date.now();
+    const existing = input.id
+      ? state.scheduleSeries.find((series) => series.id === input.id)
+      : undefined;
+    const scheduleSeries: ScheduleSeries = {
+      id: existing?.id ?? makeId("schedule-series"),
+      title: input.title.trim(),
+      notes: input.notes.trim(),
+      color: input.color,
+      enabled: input.enabled,
+      firstStartAt: input.startAt,
+      durationMinutes: Math.round((input.endAt - input.startAt) / 60_000),
+      repeat: input.repeat,
+      endDate: input.endDate ?? null,
+      nextStartAt:
+        scheduleOccurrencesForRange(
+          input,
+          Math.max(now, input.startAt),
+          addDays(new Date(Math.max(now, input.startAt)), 370 * 5).getTime(),
+        )[0] ?? null,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      archivedAt: null,
+    };
+    state.scheduleSeries = existing
+      ? state.scheduleSeries.map((series) =>
+          series.id === scheduleSeries.id ? scheduleSeries : series,
+        )
+      : [...state.scheduleSeries, scheduleSeries];
+    if (input.sourceItemId) {
+      state.items = state.items.filter((item) => item.id !== input.sourceItemId);
+    }
+    writeBrowserState(state);
+    return scheduleSeries;
+  },
+
+  /** 按用户选择的范围修改重复日程的一次 occurrence。 */
+  async saveScheduleOccurrence(input: SaveScheduleOccurrenceInput): Promise<void> {
+    if (isTauri()) return call("save_schedule_occurrence", { input });
+    const state = readBrowserState();
+    const series = state.scheduleSeries.find((entry) => entry.id === input.seriesId);
+    if (!series) throw new Error("重复日程系列不存在");
+    const now = Date.now();
+    if (input.scope === "onlyThis") {
+      state.scheduleExclusions = state.scheduleExclusions.filter(
+        (entry) =>
+          entry.seriesId !== input.seriesId || entry.originalStartAt !== input.originalStartAt,
+      );
+      state.scheduleExclusions.push({
+        seriesId: input.seriesId,
+        originalStartAt: input.originalStartAt,
+      });
+      const existing = state.items.find(
+        (item) =>
+          item.id === input.itemId ||
+          (item.seriesId === input.seriesId && item.originalStartAt === input.originalStartAt),
+      );
+      const item: ScheduledItem = {
+        id: existing?.id ?? makeId("item"),
+        title: input.title,
+        startAt: input.startAt,
+        endAt: input.endAt,
+        notes: input.notes,
+        color: input.color,
+        status: existing?.status ?? "scheduled",
+        source: "schedule_series",
+        cycleId: null,
+        blockId: null,
+        seriesId: input.seriesId,
+        originalStartAt: input.originalStartAt,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      state.items = existing
+        ? state.items.map((entry) => (entry.id === item.id ? item : entry))
+        : [...state.items, item];
+    } else if (input.scope === "entireSeries") {
+      const firstDate = dateKey(series.firstStartAt);
+      series.title = input.title;
+      series.notes = input.notes;
+      series.color = input.color;
+      series.firstStartAt = fromDateAndTime(firstDate, timeKey(input.startAt));
+      series.durationMinutes = Math.round((input.endAt - input.startAt) / 60_000);
+      series.repeat = input.repeat ?? series.repeat;
+      series.endDate = input.endDate ?? series.endDate;
+      series.updatedAt = now;
+    } else {
+      series.endDate = dateKey(addDays(new Date(input.originalStartAt), -1));
+      series.updatedAt = now;
+      state.scheduleSeries.push({
+        id: makeId("schedule-series"),
+        title: input.title,
+        notes: input.notes,
+        color: input.color,
+        enabled: true,
+        firstStartAt: input.startAt,
+        durationMinutes: Math.round((input.endAt - input.startAt) / 60_000),
+        repeat: input.repeat ?? series.repeat,
+        endDate: input.endDate ?? null,
+        nextStartAt: input.startAt,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+      });
+    }
+    writeBrowserState(state);
+  },
+
+  /** 按作用范围删除一次重复日程、后续日程或整个系列。 */
+  async deleteScheduleOccurrence(
+    seriesId: string,
+    originalStartAt: number,
+    scope: ScheduleSeriesUpdateScope,
+    itemId?: string,
+  ): Promise<void> {
+    if (isTauri()) {
+      return call("delete_schedule_item", {
+        itemId: itemId ?? null,
+        seriesId,
+        originalStartAt,
+        scope,
+      });
+    }
+    const state = readBrowserState();
+    const series = state.scheduleSeries.find((entry) => entry.id === seriesId);
+    if (!series) throw new Error("重复日程系列不存在");
+    if (scope === "onlyThis") {
+      state.scheduleExclusions.push({ seriesId, originalStartAt });
+      state.items = state.items.filter(
+        (item) => item.seriesId !== seriesId || item.originalStartAt !== originalStartAt,
+      );
+    } else if (scope === "thisAndFuture") {
+      series.endDate = dateKey(addDays(new Date(originalStartAt), -1));
+      series.updatedAt = Date.now();
+    } else {
+      series.enabled = false;
+      series.archivedAt = Date.now();
+      series.updatedAt = series.archivedAt;
+    }
+    writeBrowserState(state);
+  },
+
+  /** 查询当前有效的时间点提醒定义。 */
+  async listPointReminders(includeArchived = false): Promise<PointReminderDefinition[]> {
+    if (isTauri()) return call("list_point_reminders", { includeArchived });
+    return readBrowserState()
+      .pointReminders.filter((reminder) => includeArchived || !reminder.archivedAt)
+      .sort(
+        (a, b) =>
+          (a.nextDueAt ?? Number.MAX_SAFE_INTEGER) - (b.nextDueAt ?? Number.MAX_SAFE_INTEGER),
+      );
+  },
+
+  /** 创建或更新时间点提醒。 */
+  async savePointReminder(input: SavePointReminderInput): Promise<PointReminderDefinition> {
+    if (isTauri()) return call("save_point_reminder", { input });
+    const state = readBrowserState();
+    const now = Date.now();
+    const existing = input.id
+      ? state.pointReminders.find((reminder) => reminder.id === input.id)
+      : undefined;
+    const reminder: PointReminderDefinition = {
+      id: existing?.id ?? makeId("point-reminder"),
+      title: input.title.trim(),
+      notes: input.notes.trim(),
+      color: input.color,
+      enabled: input.enabled,
+      soundMode: input.soundMode,
+      schedule: input.schedule,
+      nextDueAt: nextPointOccurrence(input.schedule, now - 1),
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      archivedAt: null,
+    };
+    state.pointReminders = existing
+      ? state.pointReminders.map((current) => (current.id === reminder.id ? reminder : current))
+      : [...state.pointReminders, reminder];
+    state.pointOccurrences = state.pointOccurrences.filter(
+      (occurrence) =>
+        occurrence.reminderId !== reminder.id ||
+        !["pending", "queued", "showing", "snoozed"].includes(occurrence.status),
+    );
+    writeBrowserState(state);
+    return reminder;
+  },
+
+  /** 归档时间点提醒定义但保留其历史记录。 */
+  async deletePointReminder(id: string): Promise<void> {
+    if (isTauri()) return call("delete_point_reminder", { id });
+    const state = readBrowserState();
+    const now = Date.now();
+    state.pointReminders = state.pointReminders.map((reminder) =>
+      reminder.id === id
+        ? { ...reminder, enabled: false, archivedAt: now, updatedAt: now, nextDueAt: null }
+        : reminder,
+    );
+    state.pointOccurrences = state.pointOccurrences.map((occurrence) =>
+      occurrence.reminderId === id &&
+      ["pending", "queued", "showing", "snoozed"].includes(occurrence.status)
+        ? { ...occurrence, status: "missed", response: "missed", respondedAt: now }
+        : occurrence,
+    );
+    writeBrowserState(state);
+  },
+
+  /** 查询时间点提醒的历史 occurrence。 */
+  async listPointOccurrences(
+    rangeStart: number,
+    rangeEnd: number,
+    reminderId?: string,
+  ): Promise<PointReminderOccurrence[]> {
+    if (isTauri()) return call("list_point_occurrences", { rangeStart, rangeEnd, reminderId });
+    return readBrowserState()
+      .pointOccurrences.filter(
+        (occurrence) =>
+          occurrence.dueAt >= rangeStart &&
+          occurrence.dueAt < rangeEnd &&
+          (!reminderId || occurrence.reminderId === reminderId),
+      )
+      .sort((a, b) => b.dueAt - a.dueAt);
+  },
+
+  /** 处理一次时间点提醒 occurrence。 */
+  async respondPointReminder(input: PointReminderResponseInput): Promise<void> {
+    if (isTauri()) return call("respond_point_reminder", { input });
+    const state = readBrowserState();
+    let occurrence = state.pointOccurrences.find(
+      (entry) =>
+        entry.id === input.occurrenceId ||
+        (entry.reminderId === input.reminderId && entry.dueAt === input.dueAt),
+    );
+    if (!occurrence && input.action === "skipped" && input.reminderId && input.dueAt != null) {
+      const reminder = state.pointReminders.find((entry) => entry.id === input.reminderId);
+      if (!reminder) throw new Error("时间点提醒定义不存在");
+      occurrence = {
+        id: makeId("point-occurrence"),
+        reminderId: reminder.id,
+        title: reminder.title,
+        notes: reminder.notes,
+        color: reminder.color,
+        dueAt: input.dueAt,
+        deliverAt: input.dueAt,
+        status: "pending",
+        deliveredAt: null,
+        respondedAt: null,
+        response: null,
+        snoozedUntil: null,
+      };
+      state.pointOccurrences.push(occurrence);
+    }
+    if (!occurrence) return;
+    const now = Date.now();
+    if (input.action === "completed") {
+      occurrence.status = "completed";
+      occurrence.response = "completed";
+      occurrence.respondedAt = now;
+    } else if (input.action === "snoozed") {
+      const minutes = input.snoozeMinutes ?? 10;
+      occurrence.status = "pending";
+      occurrence.response = "snoozed";
+      occurrence.snoozedUntil = now + minutes * 60_000;
+      occurrence.deliverAt = occurrence.snoozedUntil;
+    } else {
+      occurrence.status = "skipped";
+      occurrence.response = "skipped";
+      occurrence.respondedAt = now;
+      occurrence.snoozedUntil = null;
+    }
+    addActivity(
+      state,
+      undefined,
+      input.action,
+      input.action === "completed"
+        ? `已完成 · ${occurrence.title}`
+        : input.action === "snoozed"
+          ? `稍后提醒 · ${occurrence.title}`
+          : `已跳过 · ${occurrence.title}`,
+      input.action === "completed"
+        ? "通过滑块确认完成"
+        : input.action === "snoozed"
+          ? `稍后 ${input.snoozeMinutes ?? 10} 分钟`
+          : "仅跳过本次提醒",
+    );
+    writeBrowserState(state);
+  },
+
+  /** 同步滑块拖动状态，让 Rust 调度器在拖动时暂停超时倒计时。 */
+  async setPointReminderInteraction(occurrenceId: string, active: boolean): Promise<void> {
+    if (isTauri()) return call("set_point_reminder_interaction", { occurrenceId, active });
+  },
+
+  /** 查询当前正在展示的时间点提醒。 */
+  async getCurrentPointReminder(): Promise<PointReminderPayload | null> {
+    if (isTauri()) return call("get_current_point_reminder");
+    return null;
   },
 
   async listItemsPage(
@@ -371,9 +896,73 @@ export const api = {
       addActivity(
         state,
         item,
-        status === "completed" ? "completed" : "overdue",
+        status === "completed" ? "completed" : status === "skipped" ? "skipped" : "overdue",
         "在日程中更新状态",
       );
+      if (item.cycleId) refreshBrowserCycle(state, item.cycleId);
+    }
+    writeBrowserState(state);
+  },
+
+  async skipCalendarEntry(input: SkipCalendarEntryInput): Promise<void> {
+    if (isTauri()) return call("skip_calendar_entry", { input });
+    const state = readBrowserState();
+    const now = Date.now();
+    if (input.itemId) {
+      const item = state.items.find((entry) => entry.id === input.itemId);
+      if (!item) throw new Error("待办不存在");
+      item.status = "skipped";
+      item.updatedAt = now;
+      if (item.cycleId) refreshBrowserCycle(state, item.cycleId);
+      addActivity(state, item, "skipped", "仅跳过本次日程");
+    } else if (input.seriesId && input.originalStartAt != null) {
+      const series = state.scheduleSeries.find((entry) => entry.id === input.seriesId);
+      if (!series) throw new Error("重复日程系列不存在");
+      const item: ScheduledItem = {
+        id: makeId("item"),
+        title: input.title,
+        startAt: input.startAt,
+        endAt: input.endAt,
+        notes: input.notes,
+        color: input.color,
+        status: "skipped",
+        source: "one_off",
+        seriesId: input.seriesId,
+        originalStartAt: input.originalStartAt,
+        createdAt: now,
+        updatedAt: now,
+      };
+      state.items.push(item);
+      state.scheduleExclusions = state.scheduleExclusions.filter(
+        (entry) =>
+          entry.seriesId !== input.seriesId || entry.originalStartAt !== input.originalStartAt,
+      );
+      state.scheduleExclusions.push({
+        seriesId: input.seriesId,
+        originalStartAt: input.originalStartAt,
+      });
+      addActivity(state, item, "skipped", "仅跳过本次重复日程");
+    } else if (input.templateId && input.serviceDate && input.routineOccurrenceKey) {
+      state.routineOccurrenceStates = state.routineOccurrenceStates.filter(
+        (entry) =>
+          entry.templateId !== input.templateId ||
+          entry.serviceDate !== input.serviceDate ||
+          entry.occurrenceKey !== input.routineOccurrenceKey,
+      );
+      state.routineOccurrenceStates.push({
+        templateId: input.templateId,
+        serviceDate: input.serviceDate,
+        occurrenceKey: input.routineOccurrenceKey,
+        status: "skipped",
+        title: input.title,
+        startAt: input.startAt,
+        endAt: input.endAt,
+        notes: input.notes,
+        color: input.color,
+      });
+      addActivity(state, undefined, "skipped", `已跳过 · ${input.title}`, "仅跳过本次日常计划");
+    } else {
+      throw new Error("缺少可跳过的日程标识");
     }
     writeBrowserState(state);
   },
@@ -390,10 +979,26 @@ export const api = {
     const existing = input.id
       ? state.templates.find((template) => template.id === input.id)
       : undefined;
+    const today = dateKey(now);
+    const inputIsCurrent = !input.endDate || input.endDate >= today;
+    if (
+      input.enabled &&
+      inputIsCurrent &&
+      state.templates.some(
+        (template) =>
+          template.id !== existing?.id &&
+          template.enabled &&
+          (!template.endDate || template.endDate >= today) &&
+          template.weekdays.some((day) => input.weekdays.includes(day)),
+      )
+    ) {
+      throw new Error("与其他已启用模板的星期设置冲突");
+    }
     const template: RoutineTemplate = {
       ...input,
       id: existing?.id ?? makeId("template"),
       fixedStart: input.fixedStart ?? null,
+      endDate: input.endDate ?? null,
       blocks: input.blocks.map((block, position) => ({
         ...block,
         id: block.id ?? makeId("block"),
@@ -432,6 +1037,22 @@ export const api = {
     const template = state.templates.find((entry) => entry.id === templateId);
     if (!template) throw new Error("日常模板不存在");
     const now = Date.now();
+    const serviceDate = dateKey(now);
+    if (template.endDate && serviceDate > template.endDate) {
+      throw new Error("计划已结束，请先修改结束日期");
+    }
+    if (
+      template.anchorMode !== "fixed" &&
+      state.routineOccurrenceStates.some(
+        (entry) =>
+          entry.templateId === templateId &&
+          entry.serviceDate === serviceDate &&
+          entry.occurrenceKey === "__template__" &&
+          entry.status === "skipped",
+      )
+    ) {
+      throw new Error("今天的计划已经跳过");
+    }
     for (const cycle of state.cycles) refreshBrowserCycle(state, cycle.id);
     const existing = state.cycles
       .filter(
@@ -471,7 +1092,7 @@ export const api = {
     const cycle: RoutineCycle = {
       id: cycleId,
       templateId,
-      serviceDate: dateKey(now),
+      serviceDate,
       anchorAt: previousEnd,
       endAt: cursor,
       status: previousEnd > now ? "queued" : "active",
@@ -487,6 +1108,28 @@ export const api = {
   async listActivities(limit = 100): Promise<ActivityRecord[]> {
     if (isTauri()) return call("list_activities", { limit });
     return readBrowserState().activities.slice(0, limit);
+  },
+
+  /** 永久清理用户勾选的通知展示记录，不触碰业务与调度数据。 */
+  async deleteActivityRecords(ids: string[]): Promise<number> {
+    if (!ids.length) return 0;
+    if (isTauri()) return call("delete_activity_records", { ids });
+    const state = readBrowserState();
+    const selected = new Set(ids);
+    const previousLength = state.activities.length;
+    state.activities = state.activities.filter((activity) => !selected.has(activity.id));
+    writeBrowserState(state);
+    return previousLength - state.activities.length;
+  },
+
+  /** 永久清空通知中心的展示记录，不触碰 occurrence 与日程历史。 */
+  async clearActivityRecords(): Promise<number> {
+    if (isTauri()) return call("clear_activity_records");
+    const state = readBrowserState();
+    const deleted = state.activities.length;
+    state.activities = [];
+    writeBrowserState(state);
+    return deleted;
   },
 
   async getSettings(): Promise<AppSettings> {
@@ -552,6 +1195,16 @@ export async function listenForReminder(
 ): Promise<UnlistenFn> {
   if (!isTauri()) return () => undefined;
   return listen<ReminderPayload | null>("reminder:changed", (event) => callback(event.payload));
+}
+
+/** 监听时间点提醒窗口的投递变化。 */
+export async function listenForPointReminder(
+  callback: (payload: PointReminderPayload | null) => void,
+): Promise<UnlistenFn> {
+  if (!isTauri()) return () => undefined;
+  return listen<PointReminderPayload | null>("point-reminder:changed", (event) =>
+    callback(event.payload),
+  );
 }
 
 export async function listenForDataChanges(callback: () => void): Promise<UnlistenFn> {

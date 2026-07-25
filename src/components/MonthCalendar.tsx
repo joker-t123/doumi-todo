@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import type { ScheduledItem } from "../types";
+import type { CalendarEntry, PointReminderDefinition, PointReminderOccurrence } from "../types";
 import {
   WEEKDAY_LABELS,
   addMonths,
@@ -10,42 +10,99 @@ import {
   monthGrid,
 } from "../lib/date";
 import { SystemClock } from "./SystemClock";
+import { pointOccurrencesForRange } from "../lib/pointReminderSchedule";
+import { useLocalTodayStart } from "../hooks/useLocalTodayStart";
+
+const PENDING_POINT_STATUSES = new Set(["pending", "queued", "showing", "snoozed"]);
 
 interface MonthCalendarProps {
   viewDate: Date;
   selectedDate: Date;
-  items: ScheduledItem[];
+  entries: CalendarEntry[];
+  pointReminders: PointReminderDefinition[];
+  pointOccurrences: PointReminderOccurrence[];
   onViewDateChange: (date: Date) => void;
   onDateSelect: (date: Date) => void;
   onCreate: (date: Date) => void;
-  onItemSelect: (item: ScheduledItem) => void;
+  onEntrySelect: (entry: CalendarEntry) => void;
+  onReminderSelect: (occurrence: PointReminderOccurrence) => void;
 }
 
 export function MonthCalendar({
   viewDate,
   selectedDate,
-  items,
+  entries,
+  pointReminders,
+  pointOccurrences,
   onViewDateChange,
   onDateSelect,
   onCreate,
-  onItemSelect,
+  onEntrySelect,
+  onReminderSelect,
 }: MonthCalendarProps) {
+  const todayStart = useLocalTodayStart();
   const days = monthGrid(viewDate);
   const monthStart = new Date(viewDate.getFullYear(), viewDate.getMonth(), 1).getTime();
   const monthEnd = new Date(viewDate.getFullYear(), viewDate.getMonth() + 1, 1).getTime();
-  const currentMonthPending = items.filter(
-    (item) =>
-      item.startAt >= monthStart &&
-      item.startAt < monthEnd &&
-      !["completed", "overdue"].includes(item.status),
-  ).length;
-  const eventsByDate = new Map<string, ScheduledItem[]>();
-  for (const item of items) {
-    const key = dateKey(item.startAt);
+  const eventsByDate = new Map<string, CalendarEntry[]>();
+  for (const entry of entries) {
+    if (entry.startAt < todayStart) continue;
+    const key = dateKey(entry.startAt);
     const dayItems = eventsByDate.get(key) ?? [];
-    dayItems.push(item);
+    dayItems.push(entry);
     eventsByDate.set(key, dayItems);
   }
+  const pointByDate = new Map<string, PointReminderOccurrence[]>();
+  const projectionStart = Math.max(monthStart, todayStart);
+  if (projectionStart < monthEnd) {
+    for (const reminder of pointReminders.filter((entry) => entry.enabled)) {
+      for (const at of pointOccurrencesForRange(reminder.schedule, projectionStart, monthEnd)) {
+        const key = dateKey(at);
+        const entries = pointByDate.get(key) ?? [];
+        entries.push({
+          id: `${reminder.id}-${at}`,
+          reminderId: reminder.id,
+          title: reminder.title,
+          notes: reminder.notes,
+          color: reminder.color,
+          dueAt: at,
+          deliverAt: at,
+          status: "pending",
+          deliveredAt: null,
+          respondedAt: null,
+          response: null,
+          snoozedUntil: null,
+        });
+        pointByDate.set(key, entries);
+      }
+    }
+  }
+  for (const occurrence of pointOccurrences) {
+    if (occurrence.dueAt < todayStart) continue;
+    const key = dateKey(occurrence.dueAt);
+    const entries = pointByDate.get(key) ?? [];
+    const index = entries.findIndex(
+      (entry) => entry.reminderId === occurrence.reminderId && entry.dueAt === occurrence.dueAt,
+    );
+    if (index >= 0) entries[index] = occurrence;
+    else entries.push(occurrence);
+    pointByDate.set(key, entries);
+  }
+  const currentMonthPending =
+    entries.filter(
+      (entry) =>
+        entry.startAt >= Math.max(monthStart, todayStart) &&
+        entry.startAt < monthEnd &&
+        !["completed", "overdue"].includes(entry.status),
+    ).length +
+    [...pointByDate.values()]
+      .flat()
+      .filter(
+        (occurrence) =>
+          occurrence.dueAt >= monthStart &&
+          occurrence.dueAt < monthEnd &&
+          PENDING_POINT_STATUSES.has(occurrence.status),
+      ).length;
 
   return (
     <section className="calendar-panel" aria-label="月历">
@@ -79,6 +136,7 @@ export function MonthCalendar({
         {days.map((day) => {
           const key = dateKey(day);
           const dayItems = (eventsByDate.get(key) ?? []).sort((a, b) => a.startAt - b.startAt);
+          const dayPointReminders = (pointByDate.get(key) ?? []).sort((a, b) => a.dueAt - b.dueAt);
           const isOutside = day.getMonth() !== viewDate.getMonth();
           const selected = isSameDay(day, selectedDate);
           const today = isSameDay(day, new Date());
@@ -103,15 +161,30 @@ export function MonthCalendar({
                 {dayItems.slice(0, 3).map((item) => (
                   <button
                     key={item.id}
-                    className={`event-pill status-${item.status}`}
+                    className={`event-pill status-${item.status} ${
+                      item.previewKind === "scheduleSeries"
+                        ? "preview-series"
+                        : item.previewKind === "routineFixed" ||
+                            item.previewKind === "routineFloating"
+                          ? "preview-routine"
+                          : ""
+                    }`}
                     style={{ "--event-color": item.color } as React.CSSProperties}
-                    title={`${formatTime(item.startAt)} ${item.title}`}
+                    title={
+                      item.previewKind === "routineFloating"
+                        ? `${item.title} · 待当天安排`
+                        : `${formatTime(item.startAt)} ${item.title}`
+                    }
                     onClick={(event) => {
                       event.stopPropagation();
-                      onItemSelect(item);
+                      onEntrySelect(item);
                     }}
                   >
-                    <span>{formatTime(item.startAt)}</span>
+                    <span>
+                      {item.previewKind === "routineFloating"
+                        ? "待当天安排"
+                        : formatTime(item.startAt)}
+                    </span>
                     <strong>{item.title}</strong>
                   </button>
                 ))}
@@ -119,6 +192,26 @@ export function MonthCalendar({
                   <button className="more-events" onClick={() => onDateSelect(day)}>
                     还有 {dayItems.length - 3} 项
                   </button>
+                ) : null}
+                {dayPointReminders.length ? (
+                  <div
+                    className="day-point-reminders"
+                    aria-label={`${dayPointReminders.length} 个时间点提醒`}
+                  >
+                    <span className="point-marker">
+                      <span />
+                    </span>
+                    <strong>{dayPointReminders.length} 个提醒</strong>
+                    <button
+                      aria-label="查看当天提醒"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onReminderSelect(dayPointReminders[0]);
+                      }}
+                    >
+                      查看
+                    </button>
+                  </div>
                 ) : null}
               </div>
             </div>
