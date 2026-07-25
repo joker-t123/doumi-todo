@@ -3,11 +3,10 @@ import {
   CalendarDays,
   CalendarRange,
   CheckCircle2,
-  Clock3,
-  ListTodo,
+  CalendarClock,
   Settings2,
-  Sparkles,
 } from "lucide-react";
+import doumiIcon from "../assets/doumi-icon.png";
 import type { SidebarSection, SidebarStats } from "../types";
 import { WEEKDAY_LABELS, addMonths, dateKey, isSameDay, monthGrid } from "../lib/date";
 
@@ -24,8 +23,7 @@ interface SidebarProps {
 
 const navigation = [
   { id: "calendar" as const, label: "今天", icon: CalendarDays },
-  { id: "upcoming" as const, label: "即将到来", icon: Clock3 },
-  { id: "all" as const, label: "全部待办", icon: ListTodo },
+  { id: "schedule" as const, label: "全部日程", icon: CalendarClock },
   { id: "routines" as const, label: "日常计划", icon: CalendarRange },
   { id: "activity" as const, label: "通知记录", icon: BellDot },
   { id: "settings" as const, label: "设置", icon: Settings2 },
@@ -51,7 +49,7 @@ export function Sidebar({
     >
       <div className="brand-row">
         <div className="brand-mark">
-          <Sparkles size={15} fill="currentColor" />
+          <img src={doumiIcon} alt="" aria-hidden="true" />
         </div>
         <div>
           <strong>豆米</strong>
@@ -98,7 +96,7 @@ export function Sidebar({
 
       <nav className="sidebar-nav" aria-label="主要导航">
         <p className="sidebar-label">日历</p>
-        {navigation.slice(0, 3).map(({ id, label, icon: Icon }) => (
+        {navigation.slice(0, 2).map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             className={activeSection === id ? "active" : ""}
@@ -106,11 +104,11 @@ export function Sidebar({
           >
             <Icon size={17} strokeWidth={1.8} />
             <span>{label}</span>
-            {id === "all" && stats.pendingCount > 0 ? <em>{stats.pendingCount}</em> : null}
+            {id === "schedule" && stats.pendingCount > 0 ? <em>{stats.pendingCount}</em> : null}
           </button>
         ))}
         <p className="sidebar-label">管理</p>
-        {navigation.slice(3).map(({ id, label, icon: Icon }) => (
+        {navigation.slice(2).map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             className={activeSection === id ? "active" : ""}

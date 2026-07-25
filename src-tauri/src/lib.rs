@@ -3,13 +3,15 @@ mod db;
 mod error;
 mod models;
 mod platform;
+mod point_reminders;
+mod schedule_series;
+mod schedule_series_db;
 mod scheduler;
 mod window_frame;
 
 use std::sync::atomic::Ordering;
 
 use tauri::{
-    image::Image,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Emitter, Manager, RunEvent, WindowEvent,
@@ -37,8 +39,23 @@ pub fn run() {
             commands::start_routine,
             commands::list_routine_cycles,
             commands::list_activities,
+            commands::delete_activity_records,
+            commands::clear_activity_records,
+            commands::list_schedule_series,
+            commands::save_schedule_series,
+            commands::save_schedule_occurrence,
+            commands::delete_schedule_item,
+            commands::list_calendar_entries,
+            commands::skip_calendar_entry,
             commands::get_settings,
             commands::save_settings,
+            commands::list_point_reminders,
+            commands::save_point_reminder,
+            commands::delete_point_reminder,
+            commands::list_point_occurrences,
+            commands::get_current_point_reminder,
+            commands::respond_point_reminder,
+            commands::set_point_reminder_interaction,
             commands::get_current_reminder,
             commands::respond_reminder,
             commands::window_control,
@@ -97,13 +114,17 @@ pub fn run() {
     });
 }
 
+/// 使用应用品牌图标创建系统托盘，并绑定打开、暂停提醒和退出操作。
 fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "打开豆米", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "暂停 / 恢复提醒", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出豆米", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &pause, &quit])?;
-    TrayIconBuilder::new()
-        .icon(tray_image())
+    let mut tray_builder = TrayIconBuilder::new();
+    if let Some(icon) = app.default_window_icon() {
+        tray_builder = tray_builder.icon(icon.clone());
+    }
+    tray_builder
         .tooltip("豆米 · 把今天过清楚")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -139,37 +160,4 @@ fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         })
         .build(app)?;
     Ok(())
-}
-
-fn tray_image() -> Image<'static> {
-    let size = 32u32;
-    let mut pixels = vec![0u8; (size * size * 4) as usize];
-    for y in 0..size {
-        for x in 0..size {
-            let index = ((y * size + x) * 4) as usize;
-            let dx = (x as f32 - 15.5).abs();
-            let dy = (y as f32 - 15.5).abs();
-            let inside = dx <= 13.5
-                && dy <= 13.5
-                && !(dx > 10.5 && dy > 10.5 && (dx - 10.5).powi(2) + (dy - 10.5).powi(2) > 9.0);
-            if inside {
-                pixels[index] = (74 + y * 2) as u8;
-                pixels[index + 1] = (126 + x * 2).min(220) as u8;
-                pixels[index + 2] = 238;
-                pixels[index + 3] = 255;
-                let check_a = (x as i32 - (y as i32 - 5)).abs() <= 1
-                    && (9..=15).contains(&x)
-                    && (14..=20).contains(&y);
-                let check_b = ((x as i32 + y as i32) - 35).abs() <= 1
-                    && (14..=24).contains(&x)
-                    && (10..=21).contains(&y);
-                if check_a || check_b {
-                    pixels[index] = 255;
-                    pixels[index + 1] = 255;
-                    pixels[index + 2] = 255;
-                }
-            }
-        }
-    }
-    Image::new_owned(pixels, size, size)
 }

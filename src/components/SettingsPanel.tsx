@@ -167,6 +167,29 @@ export function SettingsPanel({ settings, onChange }: SettingsPanelProps) {
             />
           }
         />
+        <SettingRow
+          icon={Gauge}
+          title="时间点提醒超时"
+          description="弹窗无人处理后记录为错过"
+          control={
+            <select
+              className="settings-select"
+              value={settings.pointReminderTimeoutSeconds}
+              disabled={working}
+              aria-label="时间点提醒超时"
+              onChange={(event) =>
+                void apply({
+                  ...settings,
+                  pointReminderTimeoutSeconds: Number(event.target.value) as 30 | 60 | 120,
+                })
+              }
+            >
+              <option value={30}>30 秒</option>
+              <option value={60}>60 秒</option>
+              <option value={120}>120 秒</option>
+            </select>
+          }
+        />
       </div>
 
       {error ? (
@@ -175,7 +198,7 @@ export function SettingsPanel({ settings, onChange }: SettingsPanelProps) {
         </p>
       ) : null}
 
-      <p className="settings-footnote">豆米 0.1.0 · 数据仅保存在这台电脑</p>
+      <p className="settings-footnote">豆米 0.2.0 · 数据仅保存在这台电脑</p>
     </section>
   );
 }

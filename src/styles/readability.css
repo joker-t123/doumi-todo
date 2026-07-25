@@ -1,0 +1,113 @@
+body {
+  font-size: var(--font-body);
+  line-height: 1.45;
+}
+
+button,
+input,
+select,
+textarea {
+  font-size: var(--font-control);
+}
+
+.brand-row span,
+.calendar-heading span,
+.system-clock span,
+.sidebar-label,
+.sidebar-summary span,
+.page-heading p,
+.empty-state p,
+.date-group > header span,
+.task-row div span,
+.task-row time,
+.activity-list p,
+.activity-list span,
+.settings-copy p,
+.routine-card header p,
+.routine-card header > span,
+.routine-block-preview span,
+.routine-cycle-summary,
+.editor-row label > span,
+.form-error,
+.reminder-kicker,
+.reminder-time,
+.reminder-content p,
+.point-reminder-copy p,
+.point-snooze-trigger,
+.point-snooze-back,
+.point-snooze-options,
+.point-form-grid label,
+.sound-select,
+.weekday-picker,
+.point-preview,
+.today-overview,
+.overview-summary span,
+.next-reminder-banner span,
+.next-reminder-banner strong,
+.overview-entry,
+.overview-entry > time,
+.overview-entry strong,
+.overview-entry > div > span,
+.today-overview-footer,
+.day-point-reminders,
+.activity-filters button {
+  font-size: var(--font-caption);
+}
+
+.sidebar-nav button,
+.primary-button,
+.secondary-button,
+.danger-ghost,
+.segmented-control button,
+.activity-toolbar button,
+.repeat-preset,
+.series-scope-dialog button {
+  font-size: var(--font-control);
+}
+
+.event-pill,
+.more-events,
+.weekday-row div,
+.mini-weekdays span,
+.mini-days button,
+.mini-days > span,
+.day-number-row,
+.point-form-grid input,
+.point-form-grid select,
+.sound-select select,
+.weekday-picker button {
+  font-size: var(--font-caption);
+}
+
+.activity-list strong,
+.task-row strong,
+.overview-entry strong,
+.next-reminder-banner strong {
+  font-size: 12px;
+}
+
+.brand-row strong {
+  font-size: 15px;
+}
+
+.brand-mark {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+  box-shadow: 0 6px 16px rgba(35, 139, 170, 0.2);
+}
+
+.brand-mark img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+}
+
+@media (max-width: 980px) {
+  .event-pill:nth-child(n + 3) {
+    display: none;
+  }
+}

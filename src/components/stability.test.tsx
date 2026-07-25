@@ -40,7 +40,6 @@ function cycle(status: RoutineCycle["status"]): RoutineCycle {
   };
 }
 
-const noopSave = vi.fn().mockResolvedValue(undefined);
 const noopDelete = vi.fn().mockResolvedValue(undefined);
 
 describe("routine stability interactions", () => {
@@ -52,8 +51,8 @@ describe("routine stability interactions", () => {
       <RoutinePanel
         templates={[template]}
         cycles={[activeCycle]}
-        onSave={noopSave}
-        onDelete={noopDelete}
+        onCreate={vi.fn()}
+        onEdit={vi.fn()}
         onStart={onStart}
         onOpenCycle={onOpenCycle}
       />,
@@ -70,8 +69,8 @@ describe("routine stability interactions", () => {
       <RoutinePanel
         templates={[template]}
         cycles={[]}
-        onSave={noopSave}
-        onDelete={noopDelete}
+        onCreate={vi.fn()}
+        onEdit={vi.fn()}
         onStart={onStart}
         onOpenCycle={vi.fn()}
       />,
@@ -79,6 +78,38 @@ describe("routine stability interactions", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /立即开始/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent("启动失败：数据库正忙");
+  });
+
+  it("does not show start actions for automatic templates before a cycle exists", () => {
+    render(
+      <RoutinePanel
+        templates={[{ ...template, anchorMode: "fixed", fixedStart: "09:00" }]}
+        cycles={[]}
+        onCreate={vi.fn()}
+        onEdit={vi.fn()}
+        onStart={vi.fn()}
+        onOpenCycle={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByRole("button", { name: /立即开始|再次开始/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "编辑" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /新建计划/ })).toBeInTheDocument();
+  });
+
+  it("keeps view action for an automatic template with a live cycle", () => {
+    render(
+      <RoutinePanel
+        templates={[{ ...template, anchorMode: "first_available" }]}
+        cycles={[cycle("active")]}
+        onCreate={vi.fn()}
+        onEdit={vi.fn()}
+        onStart={vi.fn()}
+        onOpenCycle={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: /查看今日计划/ })).toBeInTheDocument();
   });
 
   it("asks for scope before saving a generated routine item", async () => {
@@ -104,8 +135,11 @@ describe("routine stability interactions", () => {
         date={new Date(startAt)}
         item={item}
         onClose={vi.fn()}
-        onSave={onSave}
-        onDelete={noopDelete}
+        onSaveItem={onSave}
+        onSaveSeries={vi.fn().mockResolvedValue(undefined)}
+        onSaveSeriesOccurrence={vi.fn().mockResolvedValue(undefined)}
+        onDeleteItem={noopDelete}
+        onDeleteSeriesOccurrence={vi.fn().mockResolvedValue(undefined)}
       />,
     );
 
@@ -126,6 +160,7 @@ describe("routine stability interactions", () => {
       reduceTransparency: false,
       reduceMotion: false,
       soundEnabled: true,
+      pointReminderTimeoutSeconds: 60,
       autostartEnabled: true,
       remindersPaused: false,
     };

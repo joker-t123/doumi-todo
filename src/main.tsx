@@ -5,6 +5,11 @@ import { ReminderApp } from "./ReminderApp";
 import { resolveWindowSurface } from "./lib/windowSurface";
 import "@fontsource-variable/inter";
 import "./styles.css";
+import "./styles/tokens.css";
+import "./styles/fluid.css";
+import "./styles/readability.css";
+import "./styles/reminders.css";
+import "./styles/recurrence.css";
 
 async function render() {
   const windowSurface = await resolveWindowSurface();

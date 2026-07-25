@@ -1,11 +1,12 @@
 import { PanelLeft, Plus } from "lucide-react";
 import { api } from "../lib/api";
+import { useGradientPointer } from "../hooks/useGradientPointer";
 
 interface WindowChromeProps {
   title: string;
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
-  onCreate: () => void;
+  onCreate?: () => void;
   onError: (message: string) => void;
 }
 
@@ -16,6 +17,7 @@ export function WindowChrome({
   onCreate,
   onError,
 }: WindowChromeProps) {
+  const gradientPointer = useGradientPointer<HTMLButtonElement>();
   const controlWindow = async (
     action: "close" | "minimize" | "toggle_maximize" | "start_dragging",
   ) => {
@@ -66,14 +68,19 @@ export function WindowChrome({
       <div className="chrome-title" data-tauri-drag-region>
         {title}
       </div>
-      <button
-        className="chrome-icon primary"
-        aria-label="新建待办"
-        title="新建待办 (Ctrl+N)"
-        onClick={onCreate}
-      >
-        <Plus size={18} strokeWidth={2} />
-      </button>
+      {onCreate ? (
+        <button
+          className="chrome-icon primary"
+          aria-label="新建"
+          title="新建 (Ctrl+N)"
+          {...gradientPointer}
+          onClick={onCreate}
+        >
+          <Plus size={18} strokeWidth={2} />
+        </button>
+      ) : (
+        <span className="chrome-action-spacer" aria-hidden="true" />
+      )}
     </header>
   );
 }

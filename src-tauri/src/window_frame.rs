@@ -1,6 +1,6 @@
 use tauri::{WebviewWindow, WindowEvent};
 
-const MAIN_CORNER_RADIUS: f64 = 14.0;
+const MAIN_CORNER_RADIUS: f64 = 19.0;
 const REMINDER_CORNER_RADIUS: f64 = 26.0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -183,10 +183,11 @@ fn apply_native_frame(_window: &WebviewWindow, _profile: FrameProfile) {}
 mod tests {
     use super::{frame_profile, WindowFrameKind};
 
+    /// 验证主窗口 19px 逻辑圆角会按当前 DPI 缩放，并优先交给 DWM 绘制。
     #[test]
     fn main_window_uses_dwm_rounding_at_normal_size() {
         let profile = frame_profile(WindowFrameKind::Main, false, 1.5);
-        assert_eq!(profile.corner_radius_px, 21);
+        assert_eq!(profile.corner_radius_px, 29);
         assert!(!profile.custom_region);
         assert!(!profile.square);
     }
